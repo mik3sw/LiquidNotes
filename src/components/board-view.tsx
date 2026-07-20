@@ -26,9 +26,40 @@ import type { Column, Task } from "@/lib/api"
 const CARD_MIME = "application/x-noteapp-task"
 // WKWebView drops custom dataTransfer types; mirror the payload in a module var.
 let currentCard: { id: string; column: string } | null = null
+// Off-screen clone used as the drag ghost; removed on drag end.
+let dragGhost: HTMLElement | null = null
 
 function isCardDrag(e: DragEvent) {
   return currentCard != null || e.dataTransfer.types.includes(CARD_MIME)
+}
+
+/** Use a body-level clone of the card as the drag image. Setting the drag image
+ *  to the live node fails in WKWebView because the card is clipped by the
+ *  scroll-area viewport, so the engine snapshots the whole column instead. The
+ *  clone lives outside that overflow container, so the ghost is just the card. */
+function setCardDragImage(e: DragEvent) {
+  const el = e.currentTarget as HTMLElement
+  const rect = el.getBoundingClientRect()
+  const ghost = el.cloneNode(true) as HTMLElement
+  ghost.style.position = "fixed"
+  ghost.style.top = "0"
+  ghost.style.left = "0"
+  ghost.style.width = `${rect.width}px`
+  ghost.style.margin = "0"
+  ghost.style.pointerEvents = "none"
+  // Kept on-screen (0,0) but pushed behind everything so it renders yet stays
+  // invisible; off-screen negative coords aren't snapshotted in WebKit.
+  ghost.style.zIndex = "-1"
+  ghost.style.opacity = "0.999"
+  document.body.appendChild(ghost)
+  clearDragGhost()
+  dragGhost = ghost
+  e.dataTransfer.setDragImage(ghost, e.clientX - rect.left, e.clientY - rect.top)
+}
+
+function clearDragGhost() {
+  dragGhost?.remove()
+  dragGhost = null
 }
 
 export function BoardView() {
@@ -236,6 +267,7 @@ function BoardColumn({
                   e.stopPropagation()
                   currentCard = { id: task.id, column: column.id }
                   e.dataTransfer.effectAllowed = "move"
+                  setCardDragImage(e)
                   try {
                     e.dataTransfer.setData(CARD_MIME, task.id)
                   } catch {
@@ -244,6 +276,7 @@ function BoardColumn({
                 },
                 onDragEnd: () => {
                   currentCard = null
+                  clearDragGhost()
                 },
               }}
             />

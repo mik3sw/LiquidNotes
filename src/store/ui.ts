@@ -12,6 +12,9 @@ interface ConfirmOptions {
   title: string
   description?: string
   confirmText?: string
+  /** Destructive actions get a red trash treatment; defaults to true. Pass
+   *  false for neutral confirmations (e.g. merge). */
+  destructive?: boolean
 }
 
 export type Section = "notes" | "boards" | "calendar" | "pomodoro"
@@ -33,6 +36,7 @@ interface UIStore {
   confirmResolver: ((value: boolean) => void) | null
   paletteOpen: boolean
   settingsOpen: boolean
+  gitOpen: boolean
   section: Section
   /** What the read-only mention preview dialog is showing, or null if closed. */
   preview: PreviewTarget | null
@@ -44,6 +48,8 @@ interface UIStore {
   resolveConfirm: (value: boolean) => void
   setPaletteOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
+  setGitOpen: (open: boolean) => void
+  toggleGit: () => void
   setSection: (section: Section) => void
   openPreview: (target: PreviewTarget) => void
   closePreview: () => void
@@ -56,6 +62,7 @@ export const useUI = create<UIStore>((set, get) => ({
   confirmResolver: null,
   paletteOpen: false,
   settingsOpen: false,
+  gitOpen: true,
   section: "notes",
   preview: null,
 
@@ -82,6 +89,10 @@ export const useUI = create<UIStore>((set, get) => ({
   setPaletteOpen: (open) => set({ paletteOpen: open }),
 
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+
+  setGitOpen: (open) => set({ gitOpen: open }),
+
+  toggleGit: () => set((s) => ({ gitOpen: !s.gitOpen })),
 
   setSection: (section) => set({ section }),
 

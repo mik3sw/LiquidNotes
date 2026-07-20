@@ -37,6 +37,7 @@ import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
 import { useVault } from "@/store/vault"
 import { useUI } from "@/store/ui"
+import { useSlashMenu } from "@/components/slash-menu"
 
 export function EditorPane() {
   const currentPath = useVault((s) => s.currentPath)
@@ -46,6 +47,9 @@ export function EditorPane() {
   const ask = useUI((s) => s.ask)
   const settingRef = useRef(false)
   const saveTimer = useRef<number | null>(null)
+  // The slash menu registers its key handler here; the editor consults it so
+  // arrows/enter/escape are intercepted only while the menu is open.
+  const slashKeyRef = useRef<((e: KeyboardEvent) => boolean) | null>(null)
 
   const editor = useEditor({
     extensions: [
@@ -54,13 +58,14 @@ export function EditorPane() {
       TaskList,
       TaskItem.configure({ nested: true }),
       Typography,
-      Placeholder.configure({ placeholder: "Start writing…  Markdown works too." }),
+      Placeholder.configure({ placeholder: "Start writing…  Markdown works too. Type / for commands." }),
       Markdown.configure({ html: false, transformPastedText: true }),
     ],
     editorProps: {
       attributes: {
         class: "tiptap focus:outline-none",
       },
+      handleKeyDown: (_view, event) => slashKeyRef.current?.(event) ?? false,
     },
     content: "",
     onUpdate: ({ editor }) => {
@@ -80,6 +85,8 @@ export function EditorPane() {
     settingRef.current = false
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPath, editor])
+
+  const slash = useSlashMenu(editor, slashKeyRef)
 
   // Debounced autosave.
   useEffect(() => {
@@ -135,6 +142,8 @@ export function EditorPane() {
           <EditorContent editor={editor} />
         </div>
       </div>
+
+      {slash.menu}
     </div>
   )
 }

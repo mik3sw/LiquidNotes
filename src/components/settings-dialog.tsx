@@ -8,6 +8,8 @@ import {
   KeyRound,
   Check,
   GitBranch,
+  Wand2,
+  Code2,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
@@ -25,6 +27,7 @@ import { cn } from "@/lib/utils"
 import * as api from "@/lib/api"
 import type { GitInfo } from "@/lib/api"
 import { useTheme, type Theme } from "@/store/theme"
+import { usePrefs, type GitMode } from "@/store/prefs"
 import { useUI } from "@/store/ui"
 
 /** Notify the source-control panel that remote/token config changed. */
@@ -70,6 +73,46 @@ function AppearanceTab() {
             <o.icon className="size-4" />
             {o.label}
             {theme === o.value && <Check className="size-3 text-primary" />}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+const GIT_MODES: { value: GitMode; label: string; icon: typeof Sun; hint: string }[] = [
+  { value: "easy", label: "Easy", icon: Wand2, hint: "Plain-language: save, undo, branches" },
+  { value: "dev", label: "Dev", icon: Code2, hint: "Full staging, commits & history" },
+]
+
+function PanelStyleSection() {
+  const gitMode = usePrefs((s) => s.gitMode)
+  const setGitMode = usePrefs((s) => s.setGitMode)
+  return (
+    <section className="flex flex-col gap-2">
+      <div>
+        <h3 className="text-sm font-medium">Source control panel</h3>
+        <p className="text-xs text-muted-foreground">
+          How the git sidebar looks — a simple guided view, or the full developer controls.
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {GIT_MODES.map((o) => (
+          <button
+            key={o.value}
+            onClick={() => setGitMode(o.value)}
+            data-active={gitMode === o.value}
+            className={cn(
+              "flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors hover:bg-accent",
+              "data-[active=true]:border-primary data-[active=true]:bg-primary/5",
+            )}
+          >
+            <span className="flex items-center gap-1.5 text-sm font-medium">
+              <o.icon className="size-4" />
+              {o.label}
+              {gitMode === o.value && <Check className="size-3 text-primary" />}
+            </span>
+            <span className="text-xs text-muted-foreground">{o.hint}</span>
           </button>
         ))}
       </div>
@@ -134,18 +177,23 @@ function GitTab() {
 
   if (info && !info.is_repo) {
     return (
-      <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-        <GitBranch className="mt-0.5 size-4 shrink-0" />
-        <p>
-          This vault is not a git repository yet. Initialize it from the Source
-          Control panel to configure a remote and sync.
-        </p>
+      <div className="flex flex-col gap-6">
+        <PanelStyleSection />
+        <div className="flex items-start gap-2 rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+          <GitBranch className="mt-0.5 size-4 shrink-0" />
+          <p>
+            This vault is not a git repository yet. Initialize it from the Source
+            Control panel to configure a remote and sync.
+          </p>
+        </div>
       </div>
     )
   }
 
   return (
     <div className="flex flex-col gap-6">
+      <PanelStyleSection />
+
       {/* Remote */}
       <section className="flex flex-col gap-2">
         <div>

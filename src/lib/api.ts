@@ -224,6 +224,13 @@ export const gitCreateBranch = (name: string) =>
   invoke<void>("git_create_branch", { name })
 export const gitCheckout = (name: string) =>
   invoke<void>("git_checkout", { name })
+export const gitBranchSwitch = (name: string, carry: boolean) =>
+  invoke<void>("git_branch_switch", { name, carry })
+export const gitMerge = (name: string) => invoke<string>("git_merge", { name })
+export const gitDiscardAll = () => invoke<void>("git_discard_all")
+export const gitDiscardPaths = (paths: string[]) =>
+  invoke<void>("git_discard_paths", { paths })
+export const gitRevert = (id: string) => invoke<string>("git_revert", { id })
 export const gitLog = (limit?: number) =>
   invoke<CommitInfo[]>("git_log", { limit })
 export const gitDiff = (path?: string) => invoke<string>("git_diff", { path })

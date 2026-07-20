@@ -330,6 +330,171 @@ pub(crate) fn status(root: &Path) -> AppResult<Vec<StatusEntry>> {
     Ok(out)
 }
 
+/// Create a branch off HEAD and switch to it. When `carry` is false, any
+/// uncommitted changes are parked in the stash first so the new branch starts
+/// clean (the changes stay recoverable rather than following you over).
+pub(crate) fn create_branch_switch(root: &Path, name: &str, carry: bool) -> AppResult<()> {
+    let mut repo = open(root)?;
+    {
+        let commit = repo
+            .head()
+            .map_err(|_| AppError::msg("make a commit before creating a branch"))?
+            .peel_to_commit()?;
+        repo.branch(name, &commit, false)?;
+    } // drop `commit` so the stash below can borrow `repo` mutably
+    if !carry {
+        let sig = signature(&repo)?;
+        // Ignore the "nothing to stash" error when the tree is already clean.
+        let _ = repo.stash_save2(
+            &sig,
+            Some(&format!("parked before switching to {name}")),
+            None,
+        );
+    }
+    let (object, reference) = repo.revparse_ext(name)?;
+    repo.checkout_tree(&object, Some(CheckoutBuilder::default().safe()))?;
+    match reference {
+        Some(r) => repo.set_head(r.name().ok_or_else(|| AppError::msg("bad ref name"))?)?,
+        None => repo.set_head_detached(object.id())?,
+    }
+    Ok(())
+}
+
+/// Merge `name` into the current branch. Fast-forwards when possible, otherwise
+/// creates a merge commit. A conflicting merge is aborted cleanly (no partial
+/// state left behind) and reported as an error.
+pub(crate) fn merge_branch(root: &Path, name: &str) -> AppResult<String> {
+    let repo = open(root)?;
+    let current = current_branch(&repo)?;
+    if name == current {
+        return Err(AppError::msg("pick a different branch to merge in"));
+    }
+    let their_ref = repo
+        .find_branch(name, BranchType::Local)
+        .map_err(|_| AppError::msg("branch not found"))?
+        .into_reference();
+    let their = repo.reference_to_annotated_commit(&their_ref)?;
+    let (analysis, _) = repo.merge_analysis(&[&their])?;
+
+    if analysis.is_up_to_date() {
+        return Ok(format!("{current} already includes {name}"));
+    }
+    if analysis.is_fast_forward() {
+        let refname = format!("refs/heads/{current}");
+        let mut r = repo.find_reference(&refname)?;
+        r.set_target(their.id(), "merge: fast-forward")?;
+        repo.set_head(&refname)?;
+        repo.checkout_head(Some(CheckoutBuilder::default().force()))?;
+        return Ok(format!("fast-forwarded {current} to {name}"));
+    }
+
+    // A real merge: apply into the index/working tree, then commit both parents.
+    repo.merge(&[&their], None, None)?;
+    let mut index = repo.index()?;
+    if index.has_conflicts() {
+        let head = repo.head()?.peel_to_commit()?.into_object();
+        repo.reset(&head, git2::ResetType::Hard, None)?;
+        repo.cleanup_state()?;
+        return Err(AppError::msg(
+            "merge stopped: both branches changed the same lines, so it was cancelled",
+        ));
+    }
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let sig = signature(&repo)?;
+    let head_commit = repo.head()?.peel_to_commit()?;
+    let their_commit = repo.find_commit(their.id())?;
+    let message = format!("Merge branch '{name}' into {current}");
+    repo.commit(
+        Some("HEAD"),
+        &sig,
+        &sig,
+        &message,
+        &tree,
+        &[&head_commit, &their_commit],
+    )?;
+    repo.cleanup_state()?;
+    Ok(format!("merged {name} into {current}"))
+}
+
+/// Discard all uncommitted changes to tracked files, restoring the working tree
+/// to the last commit. Untracked (never-saved) files are left alone.
+pub(crate) fn discard_all(root: &Path) -> AppResult<()> {
+    let repo = open(root)?;
+    let head = repo
+        .head()
+        .map_err(|_| AppError::msg("nothing to undo yet"))?
+        .peel_to_commit()?
+        .into_object();
+    repo.reset(&head, git2::ResetType::Hard, None)?;
+    Ok(())
+}
+
+/// Discard uncommitted changes to specific paths only. Tracked files are
+/// restored to their last-committed content; a never-committed (untracked or
+/// newly-added) file is removed. Other files are left untouched.
+pub(crate) fn discard_paths(root: &Path, paths: &[String]) -> AppResult<()> {
+    let repo = open(root)?;
+    let head_commit = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+    let head_tree = head_commit.as_ref().and_then(|c| c.tree().ok());
+    for p in paths {
+        let rel = Path::new(p);
+        let in_head = head_tree
+            .as_ref()
+            .map(|t| t.get_path(rel).is_ok())
+            .unwrap_or(false);
+        if in_head {
+            // Restore both the index entry and the working file to HEAD.
+            if let Some(commit) = &head_commit {
+                repo.reset_default(Some(commit.as_object()), std::iter::once(p.as_str()))?;
+            }
+            let mut co = CheckoutBuilder::new();
+            co.force().update_index(true).path(p.as_str());
+            repo.checkout_head(Some(&mut co))?;
+        } else {
+            // Never committed: drop it from the index and delete the file.
+            let mut index = repo.index()?;
+            let _ = index.remove_path(rel);
+            index.write()?;
+            let abs = root.join(rel);
+            if abs.exists() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Undo a commit by creating a new commit that reverses it (history-preserving).
+pub(crate) fn revert_commit(root: &Path, id: &str) -> AppResult<String> {
+    let repo = open(root)?;
+    let oid = git2::Oid::from_str(id).map_err(|_| AppError::msg("bad commit id"))?;
+    let commit = repo.find_commit(oid)?;
+    repo.revert(&commit, None)?;
+    let mut index = repo.index()?;
+    if index.has_conflicts() {
+        let head = repo.head()?.peel_to_commit()?.into_object();
+        repo.reset(&head, git2::ResetType::Hard, None)?;
+        repo.cleanup_state()?;
+        return Err(AppError::msg(
+            "couldn't undo that save automatically — later changes depend on it",
+        ));
+    }
+    let tree = repo.find_tree(index.write_tree()?)?;
+    let sig = signature(&repo)?;
+    let head_commit = repo.head()?.peel_to_commit()?;
+    let message = format!("Revert \"{}\"", commit.summary().unwrap_or("commit"));
+    repo.commit(
+        Some("HEAD"),
+        &sig,
+        &sig,
+        &message,
+        &tree,
+        &[&head_commit],
+    )?;
+    repo.cleanup_state()?;
+    Ok("change undone".to_string())
+}
+
 // --- Tauri command wrappers ---------------------------------------------
 
 #[tauri::command]
@@ -406,6 +571,35 @@ pub fn git_create_branch(state: State<'_, SharedState>, name: String) -> AppResu
 #[tauri::command]
 pub fn git_checkout(state: State<'_, SharedState>, name: String) -> AppResult<()> {
     checkout(&vault_root(&state)?, &name)
+}
+
+#[tauri::command]
+pub fn git_branch_switch(
+    state: State<'_, SharedState>,
+    name: String,
+    carry: bool,
+) -> AppResult<()> {
+    create_branch_switch(&vault_root(&state)?, &name, carry)
+}
+
+#[tauri::command]
+pub fn git_merge(state: State<'_, SharedState>, name: String) -> AppResult<String> {
+    merge_branch(&vault_root(&state)?, &name)
+}
+
+#[tauri::command]
+pub fn git_discard_all(state: State<'_, SharedState>) -> AppResult<()> {
+    discard_all(&vault_root(&state)?)
+}
+
+#[tauri::command]
+pub fn git_discard_paths(state: State<'_, SharedState>, paths: Vec<String>) -> AppResult<()> {
+    discard_paths(&vault_root(&state)?, &paths)
+}
+
+#[tauri::command]
+pub fn git_revert(state: State<'_, SharedState>, id: String) -> AppResult<String> {
+    revert_commit(&vault_root(&state)?, &id)
 }
 
 #[tauri::command]
@@ -608,6 +802,63 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| e.path.ends_with("c.md") && !e.staged));
+    }
+
+    #[test]
+    fn merge_discard_revert_flow() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root).unwrap();
+
+        write(root, "a.md", "one");
+        commit_all(root, "first").unwrap();
+
+        // Branch to feat (carrying nothing), add a commit there.
+        create_branch_switch(root, "feat", true).unwrap();
+        assert_eq!(current_branch(&open(root).unwrap()).unwrap(), "feat");
+        write(root, "b.md", "two");
+        commit_all(root, "add b on feat").unwrap();
+
+        // Back on main, merge feat — fast-forward since main hasn't moved.
+        checkout(root, "main").unwrap();
+        let msg = merge_branch(root, "feat").unwrap();
+        assert!(msg.contains("fast-forward"));
+        assert_eq!(log(root, 10).unwrap().len(), 2);
+
+        // Discard an uncommitted edit.
+        write(root, "a.md", "edited");
+        assert!(status(root).unwrap().iter().any(|e| e.path.ends_with("a.md")));
+        discard_all(root).unwrap();
+        assert!(!status(root).unwrap().iter().any(|e| e.path.ends_with("a.md")));
+
+        // Revert the tip commit — adds a new commit that removes b.md.
+        let head = log(root, 1).unwrap()[0].id.clone();
+        revert_commit(root, &head).unwrap();
+        assert_eq!(log(root, 10).unwrap().len(), 3);
+        assert!(!root.join("b.md").exists());
+    }
+
+    #[test]
+    fn discards_a_single_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        init_repo(root).unwrap();
+        write(root, "a.md", "A original");
+        write(root, "b.md", "B original");
+        commit_all(root, "seed").unwrap();
+
+        // Edit both tracked files and add an untracked one.
+        write(root, "a.md", "A edited");
+        write(root, "b.md", "B edited");
+        write(root, "c.md", "C new");
+
+        // Discard only a.md and the untracked c.md.
+        discard_paths(root, &["a.md".to_string(), "c.md".to_string()]).unwrap();
+
+        assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), "A original");
+        assert!(!root.join("c.md").exists());
+        // b.md's edit is untouched.
+        assert_eq!(std::fs::read_to_string(root.join("b.md")).unwrap(), "B edited");
     }
 
     #[test]

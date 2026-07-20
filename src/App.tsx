@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { PanelRight, Search, Settings } from "lucide-react"
 import {
   ResizableHandle,
@@ -14,6 +14,7 @@ import { BoardView } from "@/components/board-view"
 import { CalendarView } from "@/components/calendar-view"
 import { PomodoroView } from "@/components/pomodoro-view"
 import { PomodoroStatus } from "@/components/pomodoro-status"
+import { ThemeToggle } from "@/components/theme-toggle"
 import { CommandPalette } from "@/components/command-palette"
 import { PromptHost } from "@/components/prompt-host"
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -36,7 +37,8 @@ export default function App() {
   const setPaletteOpen = useUI((s) => s.setPaletteOpen)
   const setSettingsOpen = useUI((s) => s.setSettingsOpen)
   const section = useUI((s) => s.section)
-  const [gitOpen, setGitOpen] = useState(true)
+  const gitOpen = useUI((s) => s.gitOpen)
+  const toggleGit = useUI((s) => s.toggleGit)
 
   useReminders()
   usePomodoroTimer()
@@ -63,7 +65,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === "k") {
+      if (mod && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "p")) {
         e.preventDefault()
         setPaletteOpen(true)
       } else if (mod && e.key.toLowerCase() === "n") {
@@ -71,7 +73,7 @@ export default function App() {
         if (vault) newNote("notes", "Untitled")
       } else if (mod && e.key.toLowerCase() === "j") {
         e.preventDefault()
-        setGitOpen((v) => !v)
+        toggleGit()
       } else if (mod && e.key === ",") {
         e.preventDefault()
         setSettingsOpen(true)
@@ -79,7 +81,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [vault, newNote, setPaletteOpen, setSettingsOpen])
+  }, [vault, newNote, setPaletteOpen, setSettingsOpen, toggleGit])
 
   return (
     <div className="flex h-screen flex-col bg-muted/50 text-foreground">
@@ -100,16 +102,18 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-1">
-          {vault && section === "notes" && (
+          {vault && (
             <Button
               variant={gitOpen ? "secondary" : "ghost"}
               size="icon"
-              onClick={() => setGitOpen((v) => !v)}
+              onClick={toggleGit}
               title="Toggle source control (⌘J)"
+              aria-label="Toggle source control"
             >
               <PanelRight className="size-4" />
             </Button>
           )}
+          <ThemeToggle />
           <Button
             variant="ghost"
             size="icon"
@@ -134,36 +138,28 @@ export default function App() {
               </Floating>
             </ResizablePanel>
             <ResizableHandle className="bg-transparent" withHandle />
-            {section === "notes" ? (
+            <ResizablePanel defaultSize={gitOpen ? "54" : "80"}>
+              <Floating className="bg-background">
+                {section === "notes" ? (
+                  <EditorPane />
+                ) : section === "boards" ? (
+                  <BoardView />
+                ) : section === "calendar" ? (
+                  <CalendarView />
+                ) : (
+                  <PomodoroView />
+                )}
+              </Floating>
+            </ResizablePanel>
+            {gitOpen && (
               <>
-                <ResizablePanel defaultSize={gitOpen ? "54" : "80"}>
-                  <Floating className="bg-background">
-                    <EditorPane />
+                <ResizableHandle className="bg-transparent" withHandle />
+                <ResizablePanel defaultSize="26" minSize="18" maxSize="40">
+                  <Floating>
+                    <GitPanel />
                   </Floating>
                 </ResizablePanel>
-                {gitOpen && (
-                  <>
-                    <ResizableHandle className="bg-transparent" withHandle />
-                    <ResizablePanel defaultSize="26" minSize="18" maxSize="40">
-                      <Floating>
-                        <GitPanel />
-                      </Floating>
-                    </ResizablePanel>
-                  </>
-                )}
               </>
-            ) : (
-              <ResizablePanel defaultSize="80">
-                <Floating className="bg-background">
-                  {section === "boards" ? (
-                    <BoardView />
-                  ) : section === "calendar" ? (
-                    <CalendarView />
-                  ) : (
-                    <PomodoroView />
-                  )}
-                </Floating>
-              </ResizablePanel>
             )}
           </ResizablePanelGroup>
         )}

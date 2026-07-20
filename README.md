@@ -1,5 +1,8 @@
 # LiquidNotes
 
+![](./assets/screen.png)
+
+
 Plain-text, **git-backed** notes for tech people. A *vault* is just a folder of
 Markdown files. Optionally sync it with GitHub — or any self-hosted git remote —
 with full branch/diff/merge control. No account, no server required.
